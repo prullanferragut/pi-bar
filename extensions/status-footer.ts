@@ -35,7 +35,7 @@ import {
 	truncateToWidth,
 } from "@earendil-works/pi-tui";
 
-type SegmentName = "model" | "thinking" | "context" | "cwd" | "progress" | "extensions";
+type SegmentName = "model" | "thinking" | "context" | "cwd" | "cache_hit_ratio" | "progress" | "extensions";
 type StatusFilter =
 	| { mode: "all"; hidden: Set<string> }
 	| { mode: "only"; shown: Set<string> };
@@ -118,6 +118,7 @@ const ALL_SEGMENTS: readonly SegmentName[] = [
 	"model",
 	"thinking",
 	"context",
+	"cache_hit_ratio",
 	"cwd",
 	"progress",
 	"extensions",
@@ -127,6 +128,7 @@ const SEGMENT_LABELS: Record<SegmentName, string> = {
 	thinking: "Thinking level",
 	context: "Context usage",
 	cwd: "Current directory",
+	cache_hit_ratio: "Cache hit rate",
 	progress: "Progress update",
 	extensions: "Extension statuses",
 };
@@ -1667,6 +1669,7 @@ export default function (pi: ExtensionAPI) {
 	const seenStatusKeys = new Set<string>();
 	const refresh = () => requestRender?.();
 	const progress = new FooterProgressEngine(refresh);
+	let latestCacheHitRate: number | null = null;
 	const restoreStatusFilter = (ctx: ExtensionContext) => {
 		let restoredFilter = readGlobalStatusFilter();
 		if (!restoredFilter) {
@@ -2066,6 +2069,13 @@ export default function (pi: ExtensionAPI) {
 	});
 	pi.on("message_end", async (event, ctx) => {
 		if (visibleSegments.includes("progress")) progress.recordMessageEnd(ctx, event.message);
+		const msg = event.message as any;
+		if (msg?.role === "assistant" && msg?.usage) {
+			const cacheRead = msg.usage.cacheRead ?? 0;
+			const input = msg.usage.input ?? 0;
+			const denominator = input + cacheRead;
+			latestCacheHitRate = denominator > 0 ? (cacheRead / denominator) * 100 : null;
+		}
 		refresh();
 	});
 	pi.on("session_before_tree", async () => {
@@ -2126,6 +2136,7 @@ export default function (pi: ExtensionAPI) {
 						thinking: theme.fg(thinkingColor(thinkingLevel), `think:${thinkingLevel}`),
 						context: theme.fg(contextSegmentColor, contextText),
 						cwd: theme.fg("muted", formatCwd(ctx.cwd)),
+						cache_hit_ratio: latestCacheHitRate !== null ? theme.fg("muted", `CH:${latestCacheHitRate.toFixed(0)}%`) : null,
 						progress: progressText ? theme.fg("text", progressText) : null,
 						extensions: extensionStatuses,
 					};
